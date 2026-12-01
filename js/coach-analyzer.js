@@ -14,10 +14,33 @@
   } = global.ChessCore;
 
   const {
-    evaluateMultiPV,
+    evaluateMultiPV: fallbackMultiPV,
     toWhitePerspective,
     sameMove
   } = global.ChessEngine;
+
+  async function runMultiPV(game, opts) {
+    if (global.StockfishClient && global.StockfishClient.isReady()) {
+      return global.StockfishClient.evaluateMultiPV(game, opts);
+    }
+    return fallbackMultiPV(game, {
+      maxDepth: 3,
+      timeBudgetMs: (opts && opts.movetimeMs) || 220,
+      numLines: (opts && opts.numLines) || 3
+    });
+  }
+
+  /**
+   * Lichess-calibrated logistic win probability (0..100 integer) from a side's centipawn/mate score.
+   */
+  function cpToWinProb(cp, mateIn) {
+    if (mateIn !== null && mateIn !== undefined) {
+      return mateIn > 0 ? 100 : 0;
+    }
+    const clamped = Math.max(-2000, Math.min(2000, cp || 0));
+    const prob = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * clamped)) - 1);
+    return Math.round(Math.max(0, Math.min(100, prob)));
+  }
 
   function formatEvalFromWhite(whiteCp, mateInWhite) {
     if (mateInWhite !== null && mateInWhite !== undefined) {
@@ -289,56 +312,82 @@
     return `This weakens your position by ${(evalDropCp / 100).toFixed(1)} pawns, letting opponent seize the initiative with ${oppBest.san}.`;
   }
 
-  function analyzeUserMove(beforeGame, userMove, afterGame, thresholdCp) {
+  async function analyzeUserMove(beforeGame, userMove, afterGame, thresholdPct) {
     const userColor = beforeGame.turn;
     const oppColor = oppositeColor(userColor);
+    const thresh = thresholdPct || 12;
 
     // Evaluate position before user's move (from user's perspective)
-    const beforeLines = evaluateMultiPV(beforeGame, {
-      maxDepth: 3,
-      timeBudgetMs: 180,
+    const beforeLines = await runMultiPV(beforeGame, {
+      depth: 11,
+      movetimeMs: 380,
       numLines: 2
     });
 
     // Evaluate position after user's move (from opponent's perspective)
-    const afterLines = evaluateMultiPV(afterGame, {
-      maxDepth: 3,
-      timeBudgetMs: 220,
+    const afterLines = await runMultiPV(afterGame, {
+      depth: 11,
+      movetimeMs: 420,
       numLines: 3
     });
 
     if (afterLines.length === 0) {
-      // Game ended (checkmate or stalemate)
+      const winAfter = userColor === 'w' ? 100 : 0;
       return {
         isMistake: false,
+        canAskWhy: false,
         severity: 'good',
         evalDropCp: 0,
+        winProbBefore: 50,
+        winProbAfter: 100,
+        winProbDrop: 0,
+        winProbWhiteAfter: winAfter,
         evalAfterWhiteCp: userColor === 'w' ? 50000 : -50000,
         mateAfterWhite: null,
+        evalText: formatEvalFromWhite(userColor === 'w' ? 50000 : -50000, null),
         whyBad: null,
         strategies: [],
         betterIdea: null
       };
     }
 
-    const bestBeforeUserCp = beforeLines.length > 0 ? beforeLines[0].scoreCp : 0;
+    const beforeBest = beforeLines[0] || null;
+    const bestBeforeUserCp = beforeBest ? beforeBest.scoreCp : 0;
+    const bestBeforeUserMate = beforeBest ? beforeBest.mateIn : null;
+
     const bestAfterOpp = afterLines[0];
     const bestAfterUserCp = -bestAfterOpp.scoreCp;
+    const bestAfterUserMate = bestAfterOpp.mateIn !== null ? -bestAfterOpp.mateIn : null;
     const evalDropCp = Math.max(0, bestBeforeUserCp - bestAfterUserCp);
+
+    const winProbBefore = cpToWinProb(bestBeforeUserCp, bestBeforeUserMate);
+    const winProbAfter = cpToWinProb(bestAfterUserCp, bestAfterUserMate);
+    const winProbDrop = Math.max(0, winProbBefore - winProbAfter);
 
     const evalAfterWhiteCp = toWhitePerspective(bestAfterOpp.scoreCp, oppColor);
     const mateAfterWhite = bestAfterOpp.mateIn !== null
       ? (oppColor === 'w' ? bestAfterOpp.mateIn : -bestAfterOpp.mateIn)
       : null;
+    const winProbWhiteAfter = cpToWinProb(evalAfterWhiteCp, mateAfterWhite);
 
-    const allowsMate = bestAfterOpp.mateIn !== null && bestAfterOpp.mateIn > 0;
-    const isMistake = allowsMate || evalDropCp >= thresholdCp;
+    // Never flag the engine's own #1 move
+    const playedBestMove = beforeBest && sameMove(beforeBest.move, userMove);
+    const wasAlreadyGettingMated = bestBeforeUserMate !== null && bestBeforeUserMate < 0;
+    const allowsMate = !playedBestMove && !wasAlreadyGettingMated && bestAfterOpp.mateIn !== null && bestAfterOpp.mateIn > 0;
 
-    if (!isMistake) {
+    const isMistake = !playedBestMove && (allowsMate || winProbDrop >= thresh);
+    const canAskWhy = !playedBestMove && !isMistake && winProbDrop >= 4;
+
+    if (!isMistake && !canAskWhy) {
       return {
         isMistake: false,
-        severity: evalDropCp <= 25 ? 'great' : 'good',
+        canAskWhy: false,
+        severity: winProbDrop <= 1 ? 'great' : 'good',
         evalDropCp,
+        winProbBefore,
+        winProbAfter,
+        winProbDrop,
+        winProbWhiteAfter,
         evalAfterWhiteCp,
         mateAfterWhite,
         evalText: formatEvalFromWhite(evalAfterWhiteCp, mateAfterWhite),
@@ -348,8 +397,9 @@
       };
     }
 
-    const severity = (allowsMate || evalDropCp >= 200) ? 'blunder' : 'mistake';
-    const beforeBest = beforeLines[0] || null;
+    const severity = isMistake
+      ? ((allowsMate || winProbDrop >= 20) ? 'blunder' : 'mistake')
+      : 'dip';
     const whyBad = buildWhyBad(beforeGame, userMove, afterGame, beforeBest, bestAfterOpp, evalDropCp, userColor);
 
     const strategies = afterLines.map((line, idx) =>
@@ -374,9 +424,14 @@
     }
 
     return {
-      isMistake: true,
+      isMistake,
+      canAskWhy,
       severity,
       evalDropCp,
+      winProbBefore,
+      winProbAfter,
+      winProbDrop,
+      winProbWhiteAfter,
       evalAfterWhiteCp,
       mateAfterWhite,
       evalText: formatEvalFromWhite(evalAfterWhiteCp, mateAfterWhite),
@@ -390,7 +445,7 @@
    * Surfaces 2-3 concrete opponent plans from the current board.
    * If it's currently the user's turn, simulates what opponent would do if given a free move.
    */
-  function analyzeOpponentPlans(currentGame, userColor) {
+  async function analyzeOpponentPlans(currentGame, userColor) {
     const oppColor = oppositeColor(userColor);
     const probe = currentGame.clone();
     if (probe.turn !== oppColor) {
@@ -398,9 +453,9 @@
       probe.epSquare = null;
     }
 
-    const lines = evaluateMultiPV(probe, {
-      maxDepth: 3,
-      timeBudgetMs: 220,
+    const lines = await runMultiPV(probe, {
+      depth: 10,
+      movetimeMs: 360,
       numLines: 3
     });
 
@@ -430,10 +485,10 @@
     return { danger, attacked };
   }
 
-  function suggestBestMove(game, userColor) {
-    const lines = evaluateMultiPV(game, {
-      maxDepth: 3,
-      timeBudgetMs: 220,
+  async function suggestBestMove(game, userColor) {
+    const lines = await runMultiPV(game, {
+      depth: 11,
+      movetimeMs: 400,
       numLines: 1
     });
     if (lines.length === 0) return null;
@@ -526,6 +581,7 @@
     findThreatenedPieces,
     suggestBestMove,
     diagnosePassiveDrift,
+    cpToWinProb,
     formatEvalFromWhite
   };
 })(window);

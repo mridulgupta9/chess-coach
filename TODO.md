@@ -18,6 +18,8 @@ Repository: https://github.com/mridulgupta9/chess-coach
 - [x] **2-Step `Suggest Move` → `Play It For Me`** — Draws a green arrow with an explanation first, then optionally plays the move for you.
 - [x] **Passive Drift Alert** — Warns when 3–4 "safe" passive moves quietly lose `≥ 1.4` pawns of advantage.
 - [x] **Interactive Board Editor (`Setup Board`)** — Start from `Original Fill` or `Empty Board`, drag pieces freely or click any square to place/remove, validate legality, and start coaching from any custom position.
+- [x] **Stockfish Web Worker Engine (v3)** — Runs Stockfish 10 off the main UI thread (zero freezes) with depth 11+ analysis and FEN caching.
+- [x] **Win-Probability Coaching & "Why?" Button (v3)** — Live `Win %` bar and pill, calibrated Win-% blunder detection, and an on-demand *"Why did my win chance drop?"* button for smaller dips.
 - [x] **Live HTTPS Hosting** — Deployed on GitHub Pages.
 
 ---
@@ -33,7 +35,7 @@ Repository: https://github.com/mridulgupta9/chess-coach
 
 ## P1 — Coaching & Engine Upgrades
 
-- [ ] **Stockfish WASM Integration** — Run Stockfish WebAssembly in a Web Worker for grandmaster-level offline evaluation and deeper refutation lines.
+- [x] **Stockfish Worker Integration** — Shipped in v3 (`js/stockfish-worker.js` + `js/vendor/stockfish.js`).
 - [ ] **Optional AI Coach Mode** — Allow plugging in an LLM API key (e.g. Gemini) to turn Stockfish lines into rich, conversational coaching prose.
 - [ ] **FEN / PGN Import & Export** — Paste a FEN/PGN directly into `Setup Board` or copy a game to review elsewhere.
 - [ ] **Guided Opening Trainer** — Interactive first-5-moves trainer for popular beginner openings (Italian Game, London System, Sicilian Defense).

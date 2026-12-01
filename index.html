@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="styles.css" />
   <script defer src="js/chess-core.js"></script>
   <script defer src="js/chess-engine.js"></script>
+  <script defer src="js/stockfish-worker.js"></script>
   <script defer src="js/coach-analyzer.js"></script>
   <script defer src="js/glossary.js"></script>
   <script defer src="js/board-ui.js"></script>
@@ -36,9 +37,9 @@
         <label class="setting-field">
           <span>Coach Sensitivity</span>
           <select id="threshold-select">
-            <option value="200">Blunders (&ge; 2.0)</option>
-            <option value="100" selected>Mistakes (&ge; 1.0)</option>
-            <option value="60">Strict (&ge; 0.6)</option>
+            <option value="20">Blunders (&ge; 20% drop)</option>
+            <option value="12" selected>Mistakes (&ge; 12% drop)</option>
+            <option value="7">Strict (&ge; 7% drop)</option>
           </select>
         </label>
 
@@ -118,9 +119,16 @@
 
         <!-- Turn & Action Controls -->
         <div class="board-footer">
-          <div class="turn-pill" id="turn-pill">
-            <span class="turn-dot white" id="turn-dot"></span>
-            <span id="turn-text">White to move</span>
+          <div class="status-pills">
+            <div class="turn-pill" id="turn-pill">
+              <span class="turn-dot white" id="turn-dot"></span>
+              <span id="turn-text">White to move</span>
+            </div>
+            <div class="win-prob-pill" id="win-prob-pill" title="Your estimated chance of winning">
+              <span>Win: <strong id="win-prob-value">50%</strong></span>
+              <span id="win-prob-delta" class="win-delta"></span>
+            </div>
+            <span id="engine-badge" class="engine-badge" title="Active chess engine">Engine: ...</span>
           </div>
 
           <div class="board-controls">

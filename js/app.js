@@ -7,13 +7,14 @@
   'use strict';
 
   const { START_FEN, ChessGame, squareToAlgebraic, oppositeColor } = global.ChessCore;
-  const { evaluateMultiPV, getBotMove, toWhitePerspective } = global.ChessEngine;
+  const { evaluateMultiPV, getBotMove: fallbackBotMove, toWhitePerspective } = global.ChessEngine;
   const {
     analyzeUserMove,
     analyzeOpponentPlans,
     findThreatenedPieces,
     suggestBestMove,
     diagnosePassiveDrift,
+    cpToWinProb,
     formatEvalFromWhite
   } = global.CoachAnalyzer;
   const { linkifyText, getTerm, getAllTerms } = global.ChessGlossary;
@@ -86,7 +87,7 @@
   const state = {
     mode: 'IDLE',
     userColor: 'w',
-    thresholdCp: 100,
+    thresholdPct: 12,
     botDifficulty: 'club',
     scenarioKey: 'standard',
     game: new ChessGame(START_FEN),
@@ -102,6 +103,8 @@
     suggestedMove: null,
     userEvalHistory: [],
     lastDriftAlertLen: -99,
+    lastUserWinProb: 50,
+    askWhySnapshot: null,
     playbackTimer: null,
     playbackSteps: [],
     playbackBaseFen: null,
@@ -121,6 +124,9 @@
     evalLabel: document.getElementById('eval-label'),
     turnDot: document.getElementById('turn-dot'),
     turnText: document.getElementById('turn-text'),
+    winProbValue: document.getElementById('win-prob-value'),
+    winProbDelta: document.getElementById('win-prob-delta'),
+    engineBadge: document.getElementById('engine-badge'),
     threatStatus: document.getElementById('threat-status'),
     historyStrip: document.getElementById('history-strip'),
     coachBadge: document.getElementById('coach-badge'),
@@ -164,13 +170,25 @@
   function init() {
     boardUI = new ChessBoardUI(els.board, handleUserMoveAttempt);
 
+    if (global.StockfishClient) {
+      els.engineBadge.textContent = 'Engine: Loading...';
+      global.StockfishClient.init().then((ok) => {
+        els.engineBadge.textContent = ok ? 'Stockfish' : 'Local Engine';
+        els.engineBadge.classList.toggle('fallback', !ok);
+        updateEvalBarFromPosition();
+      });
+    } else {
+      els.engineBadge.textContent = 'Local Engine';
+      els.engineBadge.classList.add('fallback');
+    }
+
     els.sideSelect.addEventListener('change', () => {
       state.userColor = els.sideSelect.value;
       startScenario('standard');
     });
 
     els.thresholdSelect.addEventListener('change', () => {
-      state.thresholdCp = parseInt(els.thresholdSelect.value, 10) || 100;
+      state.thresholdPct = parseInt(els.thresholdSelect.value, 10) || 12;
     });
 
     els.botSelect.addEventListener('change', () => {
@@ -344,28 +362,44 @@
     }
   }
 
-  function updateEvalBar(whiteCp, mateInWhite) {
-    let pct = 50;
-    if (mateInWhite !== null && mateInWhite !== undefined) {
-      pct = mateInWhite > 0 ? 96 : 4;
-    } else {
-      const clamped = Math.max(-800, Math.min(800, whiteCp));
-      pct = 50 + (clamped / 800) * 45;
+  function updateEvalBar(whiteCp, mateInWhite, deltaPct) {
+    const winProbWhite = cpToWinProb(whiteCp, mateInWhite);
+    const userWinProb = state.userColor === 'w' ? winProbWhite : 100 - winProbWhite;
+    state.lastUserWinProb = userWinProb;
+
+    els.evalFill.style.height = `${winProbWhite}%`;
+    els.evalLabel.textContent = `${winProbWhite}%`;
+    els.evalLabel.title = `Eval: ${formatEvalFromWhite(whiteCp, mateInWhite)} (White win chance: ${winProbWhite}%)`;
+
+    if (els.winProbValue) {
+      els.winProbValue.textContent = `${userWinProb}%`;
     }
-    els.evalFill.style.height = `${pct.toFixed(1)}%`;
-    els.evalLabel.textContent = formatEvalFromWhite(whiteCp, mateInWhite);
+    if (els.winProbDelta) {
+      if (typeof deltaPct === 'number' && deltaPct !== 0) {
+        els.winProbDelta.textContent = deltaPct > 0 ? `▲ +${deltaPct}%` : `▼ ${deltaPct}%`;
+        els.winProbDelta.className = `win-delta ${deltaPct > 0 ? 'up' : 'down'}`;
+      } else {
+        els.winProbDelta.textContent = '';
+        els.winProbDelta.className = 'win-delta';
+      }
+    }
   }
 
-  function updateEvalBarFromPosition() {
-    const lines = evaluateMultiPV(state.game, { maxDepth: 2, timeBudgetMs: 90, numLines: 1 });
+  async function updateEvalBarFromPosition() {
+    let lines = [];
+    if (global.StockfishClient && global.StockfishClient.isReady()) {
+      lines = await global.StockfishClient.evaluateMultiPV(state.game, { depth: 9, movetimeMs: 220, numLines: 1 });
+    } else {
+      lines = evaluateMultiPV(state.game, { maxDepth: 2, timeBudgetMs: 90, numLines: 1 });
+    }
     if (lines.length === 0) {
-      updateEvalBar(0, null);
+      updateEvalBar(0, null, 0);
       return;
     }
     const top = lines[0];
     const wCp = toWhitePerspective(top.scoreCp, state.game.turn);
     const wMate = top.mateIn !== null ? (state.game.turn === 'w' ? top.mateIn : -top.mateIn) : null;
-    updateEvalBar(wCp, wMate);
+    updateEvalBar(wCp, wMate, 0);
   }
 
   function renderAll() {
@@ -428,10 +462,11 @@
     els.promoModal.classList.remove('hidden');
   }
 
-  function executeUserMove(move) {
+  async function executeUserMove(move) {
     clearPlaybackTimer();
     clearSuggestedMove();
     state.opponentPlansMode = false;
+    state.askWhySnapshot = null;
 
     state.preMistakeSnapshot = {
       fen: state.game.toFEN(),
@@ -457,44 +492,55 @@
     renderAll();
     setBadge('Analyzing...', 'badge-info');
 
-    setTimeout(() => {
-      const afterGame = state.game.clone();
-      const status = afterGame.getGameStatus();
+    const afterGame = state.game.clone();
+    const status = afterGame.getGameStatus();
 
-      if (status.over) {
-        finishGame(status);
-        return;
+    if (status.over) {
+      finishGame(status);
+      return;
+    }
+
+    const analysis = await analyzeUserMove(beforeGame, move, afterGame, state.thresholdPct);
+    const deltaPct = analysis.winProbAfter - analysis.winProbBefore;
+    updateEvalBar(analysis.evalAfterWhiteCp, analysis.mateAfterWhite, deltaPct);
+
+    if (analysis.isMistake) {
+      enterCoachingMode(move, san, analysis);
+    } else {
+      const savedPreSnapshot = state.preMistakeSnapshot;
+      state.preMistakeSnapshot = null;
+
+      if (analysis.canAskWhy) {
+        state.askWhySnapshot = {
+          preMistakeSnapshot: savedPreSnapshot,
+          postMistakeFen: afterGame.toFEN(),
+          move,
+          san,
+          analysis
+        };
       }
 
-      const analysis = analyzeUserMove(beforeGame, move, afterGame, state.thresholdCp);
-      updateEvalBar(analysis.evalAfterWhiteCp, analysis.mateAfterWhite);
+      const currentUserWin = analysis.winProbAfter;
+      state.userEvalHistory.push({ userWin: currentUserWin, moveStackLen: state.moveStack.length });
 
-      if (analysis.isMistake) {
-        enterCoachingMode(move, san, analysis);
-      } else {
-        state.preMistakeSnapshot = null;
-        const currentUserCp = state.userColor === 'w' ? analysis.evalAfterWhiteCp : -analysis.evalAfterWhiteCp;
-        state.userEvalHistory.push({ userCp: currentUserCp, moveStackLen: state.moveStack.length });
-
-        let triggeredDrift = false;
-        if (state.userEvalHistory.length >= 3) {
-          const lookbackIdx = Math.max(0, state.userEvalHistory.length - 4);
-          const baseline = state.userEvalHistory[lookbackIdx].userCp;
-          const driftCp = baseline - currentUserCp;
-          if (driftCp >= 140 && state.moveStack.length - state.lastDriftAlertLen >= 4) {
-            state.lastDriftAlertLen = state.moveStack.length;
-            triggeredDrift = true;
-            const tip = diagnosePassiveDrift(afterGame, state.userColor);
-            renderDriftAlertCoach(san, analysis, driftCp / 100, tip);
-          }
+      let triggeredDrift = false;
+      if (state.userEvalHistory.length >= 3) {
+        const lookbackIdx = Math.max(0, state.userEvalHistory.length - 4);
+        const baseline = state.userEvalHistory[lookbackIdx].userWin;
+        const driftPct = baseline - currentUserWin;
+        if (driftPct >= 15 && state.moveStack.length - state.lastDriftAlertLen >= 4) {
+          state.lastDriftAlertLen = state.moveStack.length;
+          triggeredDrift = true;
+          const tip = diagnosePassiveDrift(afterGame, state.userColor);
+          renderDriftAlertCoach(san, analysis, driftPct, tip);
         }
-
-        if (!triggeredDrift) {
-          renderGoodMoveCoach(san, analysis);
-        }
-        triggerBotReply();
       }
-    }, 30);
+
+      if (!triggeredDrift) {
+        renderGoodMoveCoach(san, analysis);
+      }
+      triggerBotReply();
+    }
   }
 
   function enterCoachingMode(move, san, analysis) {
@@ -673,7 +719,7 @@
     triggerBotReply();
   }
 
-  function triggerBotReply() {
+  async function triggerBotReply() {
     const status = state.game.getGameStatus();
     if (status.over) {
       finishGame(status);
@@ -684,35 +730,36 @@
     boardUI.setLocked(true);
     renderAll();
 
-    setTimeout(() => {
-      const botMove = getBotMove(state.game, state.botDifficulty);
-      if (!botMove) {
-        finishGame(state.game.getGameStatus());
-        return;
-      }
+    const botMove = (global.StockfishClient && global.StockfishClient.isReady())
+      ? await global.StockfishClient.getBotMove(state.game, state.botDifficulty)
+      : fallbackBotMove(state.game, state.botDifficulty);
 
-      const legal = state.game.generateLegalMoves();
-      const san = state.game.moveToSAN(botMove, legal);
-      state.game.makeMove(botMove);
-      state.moveStack.push({ fen: state.game.toFEN(), lastMove: botMove, san });
-      state.sanHistory.push(san);
+    if (!botMove) {
+      finishGame(state.game.getGameStatus());
+      return;
+    }
 
-      boardUI.setLastMove(botMove);
-      boardUI.setArrows([]);
-      boardUI.setMistakeSquare(null);
+    const legal = state.game.generateLegalMoves();
+    const san = state.game.moveToSAN(botMove, legal);
+    state.game.makeMove(botMove);
+    state.moveStack.push({ fen: state.game.toFEN(), lastMove: botMove, san });
+    state.sanHistory.push(san);
 
-      updateEvalBarFromPosition();
+    boardUI.setLastMove(botMove);
+    boardUI.setArrows([]);
+    boardUI.setMistakeSquare(null);
 
-      const afterStatus = state.game.getGameStatus();
-      if (afterStatus.over) {
-        finishGame(afterStatus);
-        return;
-      }
+    await updateEvalBarFromPosition();
 
-      state.mode = 'IDLE';
-      boardUI.setLocked(false);
-      renderAll();
-    }, 120);
+    const afterStatus = state.game.getGameStatus();
+    if (afterStatus.over) {
+      finishGame(afterStatus);
+      return;
+    }
+
+    state.mode = 'IDLE';
+    boardUI.setLocked(false);
+    renderAll();
   }
 
   function handleUndo() {
@@ -747,7 +794,7 @@
     renderIdleCoach('Move undone. Your turn!');
   }
 
-  function handleSuggestOrPlayMove() {
+  async function handleSuggestOrPlayMove() {
     if (state.mode !== 'IDLE' || state.game.turn !== state.userColor || state.game.getGameStatus().over) return;
 
     if (state.suggestedMove) {
@@ -755,8 +802,14 @@
       return;
     }
 
-    const suggestion = suggestBestMove(state.game, state.userColor);
-    if (!suggestion) return;
+    els.btnSuggestMove.disabled = true;
+    els.btnSuggestMove.textContent = 'Thinking...';
+    const suggestion = await suggestBestMove(state.game, state.userColor);
+    els.btnSuggestMove.disabled = false;
+    if (!suggestion) {
+      els.btnSuggestMove.textContent = 'Suggest Move';
+      return;
+    }
 
     state.suggestedMove = suggestion;
     els.btnSuggestMove.textContent = 'Play Suggested';
@@ -818,7 +871,7 @@
     triggerBotReply();
   }
 
-  function handleShowOpponentPlans() {
+  async function handleShowOpponentPlans() {
     clearPlaybackTimer();
     state.preMistakeSnapshot = {
       fen: state.game.toFEN(),
@@ -827,7 +880,8 @@
     };
     state.opponentPlansMode = true;
 
-    const plans = analyzeOpponentPlans(state.game, state.userColor);
+    setBadge('Analyzing...', 'badge-info');
+    const plans = await analyzeOpponentPlans(state.game, state.userColor);
     state.coachingResult = plans;
     state.activeStrategyIdx = null;
 
@@ -926,35 +980,71 @@
     `;
   }
 
-  function renderGoodMoveCoach(san, analysis) {
-    setBadge(analysis.severity === 'great' ? 'Strong Move' : 'Solid Move', 'badge-good');
-    els.coachBody.innerHTML = `
-      <div class="coach-card alert-good">
-        <h3>Nice! ${san}</h3>
-        <p>${linkifyText(`Evaluation: ${analysis.evalText}. That keeps your position solid.`)}</p>
-      </div>
-    `;
+  function openAskWhyCoaching() {
+    const snap = state.askWhySnapshot;
+    if (!snap) return;
+    clearPlaybackTimer();
+    clearSuggestedMove();
+
+    state.preMistakeSnapshot = snap.preMistakeSnapshot;
+    state.postMistakeFen = snap.postMistakeFen;
+    state.game = new ChessGame(snap.postMistakeFen);
+    enterCoachingMode(snap.move, snap.san, snap.analysis);
   }
 
-  function renderDriftAlertCoach(san, analysis, driftPawns, tip) {
-    setBadge('Passive Drift', 'badge-mistake');
+  function renderGoodMoveCoach(san, analysis) {
+    const dipped = analysis.canAskWhy;
+    setBadge(dipped ? `Win -${analysis.winProbDrop}%` : (analysis.severity === 'great' ? 'Strong Move' : 'Solid Move'), dipped ? 'badge-info' : 'badge-good');
+
+    const askWhyHtml = dipped ? `
+      <div class="coach-actions-row">
+        <button id="btn-ask-why" class="btn btn-accent" type="button">Why did my win chance drop?</button>
+      </div>
+    ` : '';
+
     els.coachBody.innerHTML = `
-      <div class="coach-card alert-mistake">
-        <h3>Careful! Slow Drift (-${driftPawns.toFixed(1)} pawns over recent moves)</h3>
-        <p>${san} is safe by itself, but your position has been quietly slipping.</p>
-        <p class="coach-subtext">${linkifyText(tip)}</p>
-        <p class="coach-subtext">Evaluation: ${analysis.evalText}. Try tapping <strong>Suggest Move</strong> on your next turn to see an active plan!</p>
+      <div class="coach-card ${dipped ? 'alert-info' : 'alert-good'}">
+        <h3>${dipped ? `Played ${san} (Win: ${analysis.winProbBefore}% → ${analysis.winProbAfter}%)` : `Nice! ${san}`}</h3>
+        <p>${linkifyText(dipped
+          ? `Your winning chances dipped by ${analysis.winProbDrop}%. Not a blunder, but there was a sharper option.`
+          : `Win Chance: ${analysis.winProbAfter}% (Eval: ${analysis.evalText}). That keeps your position solid.`)}</p>
+        ${askWhyHtml}
       </div>
     `;
+
+    const askBtn = document.getElementById('btn-ask-why');
+    if (askBtn) {
+      askBtn.addEventListener('click', openAskWhyCoaching);
+    }
+  }
+
+  function renderDriftAlertCoach(san, analysis, driftPct, tip) {
+    setBadge('Passive Drift', 'badge-mistake');
+    const askWhyHtml = analysis.canAskWhy ? `<button id="btn-ask-why" class="btn btn-accent" type="button">Why did my win chance drop?</button>` : '';
+    els.coachBody.innerHTML = `
+      <div class="coach-card alert-mistake">
+        <h3>Careful! Slow Drift (-${driftPct}% win chance over recent moves)</h3>
+        <p>${san} is safe by itself, but your winning chances have quietly dropped to ${analysis.winProbAfter}%.</p>
+        <p class="coach-subtext">${linkifyText(tip)}</p>
+        <div class="coach-actions-row">
+          ${askWhyHtml}
+        </div>
+      </div>
+    `;
+    const askBtn = document.getElementById('btn-ask-why');
+    if (askBtn) {
+      askBtn.addEventListener('click', openAskWhyCoaching);
+    }
   }
 
   function renderCoachingPanel(san, analysis) {
     const isBlunder = analysis.severity === 'blunder';
-    setBadge(isBlunder ? 'Blunder' : 'Mistake', isBlunder ? 'badge-blunder' : 'badge-mistake');
+    const isDip = analysis.severity === 'dip';
+    setBadge(isBlunder ? 'Blunder' : (isDip ? 'Win Chance Dip' : 'Mistake'), isBlunder ? 'badge-blunder' : (isDip ? 'badge-info' : 'badge-mistake'));
 
     const dropLabel = analysis.evalDropCp >= 10000
       ? 'allows forced mate'
-      : `-${(analysis.evalDropCp / 100).toFixed(1)} pawns`;
+      : `Win: ${analysis.winProbBefore}% → ${analysis.winProbAfter}% (-${analysis.winProbDrop}%)`;
 
     const stratCardsHtml = analysis.strategies.map((s, idx) => `
       <div class="strategy-card ${state.activeStrategyIdx === idx ? 'active-strategy' : ''}">

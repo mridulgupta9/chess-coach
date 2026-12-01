@@ -507,6 +507,54 @@ html, body {
 .turn-dot.white { background: #f8fafc; }
 .turn-dot.black { background: #111827; }
 
+.status-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.win-prob-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.win-prob-pill strong {
+  color: var(--text-primary);
+}
+
+.win-delta {
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.win-delta.up { color: #34d399; }
+.win-delta.down { color: #fbbf24; }
+
+.engine-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.engine-badge.fallback {
+  background: rgba(148, 163, 184, 0.15);
+  color: var(--text-secondary);
+  border-color: var(--border-subtle);
+}
+
 .board-controls {
   display: flex;
   flex-wrap: wrap;
