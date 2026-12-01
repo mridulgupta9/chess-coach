@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Chess Coach — Learn by Doing</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script defer src="js/chess-core.js"></script>
+  <script defer src="js/chess-engine.js"></script>
+  <script defer src="js/coach-analyzer.js"></script>
+  <script defer src="js/glossary.js"></script>
+  <script defer src="js/board-ui.js"></script>
+  <script defer src="js/app.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header & Settings -->
+    <header class="top-bar">
+      <div class="brand">
+        <span class="brand-icon" aria-hidden="true">♞</span>
+        <div class="brand-text">
+          <h1>Chess Coach</h1>
+          <span class="brand-sub">Play • See the Plan • Reset &amp; Retry</span>
+        </div>
+      </div>
+
+      <div class="settings-bar">
+        <label class="setting-field">
+          <span>Play as</span>
+          <select id="side-select">
+            <option value="w" selected>White</option>
+            <option value="b">Black</option>
+          </select>
+        </label>
+
+        <label class="setting-field">
+          <span>Coach Sensitivity</span>
+          <select id="threshold-select">
+            <option value="200">Blunders (&ge; 2.0)</option>
+            <option value="100" selected>Mistakes (&ge; 1.0)</option>
+            <option value="60">Strict (&ge; 0.6)</option>
+          </select>
+        </label>
+
+        <label class="setting-field">
+          <span>Bot</span>
+          <select id="bot-select">
+            <option value="beginner">Beginner</option>
+            <option value="club" selected>Club</option>
+            <option value="strong">Strong</option>
+          </select>
+        </label>
+
+        <label class="setting-field">
+          <span>Scenario</span>
+          <select id="scenario-select">
+            <optgroup label="Standard">
+              <option value="standard" selected>Standard Game</option>
+            </optgroup>
+            <optgroup label="Beginner">
+              <option value="hanging">Hanging Piece Trap</option>
+              <option value="scholars">Scholar's Mate Defense</option>
+              <option value="backrank">Back-Rank Mate Danger</option>
+              <option value="castle">Castle to Safety</option>
+            </optgroup>
+            <optgroup label="Intermediate">
+              <option value="fork">Knight Fork Alert</option>
+              <option value="pin">Pin &amp; Win</option>
+              <option value="discovered">Discovered Attack</option>
+            </optgroup>
+            <optgroup label="Advanced">
+              <option value="passedpawn">Passed Pawn Race</option>
+              <option value="kingside">King-Side Attack</option>
+            </optgroup>
+          </select>
+        </label>
+
+        <button id="btn-setup-board" class="btn btn-accent" type="button" title="Build your own custom board position">Setup Board</button>
+        <button id="btn-glossary" class="btn btn-secondary" type="button" title="Browse chess terms">Glossary</button>
+      </div>
+    </header>
+
+    <!-- Main Content Grid -->
+    <main class="main-grid">
+      <!-- Left Column: Eval Bar + Board + Controls -->
+      <section class="board-section">
+        <div class="board-stage">
+          <!-- Evaluation Bar -->
+          <div class="eval-bar-wrap" title="Position Evaluation">
+            <div class="eval-bar">
+              <div id="eval-fill" class="eval-fill" style="height: 50%;"></div>
+            </div>
+            <span id="eval-label" class="eval-label">0.0</span>
+          </div>
+
+          <!-- Interactive Chessboard -->
+          <div class="board-wrapper">
+            <div id="chessboard" class="chessboard" role="grid" aria-label="Chessboard"></div>
+          </div>
+        </div>
+
+        <div id="playback-banner" class="playback-banner hidden">
+          <div class="playback-info">
+            <span id="playback-text" class="playback-step-label">Step 1 of 3</span>
+            <p id="playback-narration" class="playback-narration">Tap Next to step through the opponent's plan.</p>
+          </div>
+          <div class="playback-actions">
+            <button id="btn-prev-step" class="btn-xs" type="button">&#9664; Prev</button>
+            <button id="btn-next-step" class="btn-xs btn-xs-primary" type="button">Next &#9654;</button>
+            <button id="btn-autoplay-plan" class="btn-xs" type="button">Auto-Play</button>
+            <select id="playback-speed" class="speed-select" aria-label="Playback speed">
+              <option value="1800" selected>Slow</option>
+              <option value="900">Normal</option>
+            </select>
+            <button id="btn-stop-plan" class="btn-xs" type="button">Stop</button>
+          </div>
+        </div>
+
+        <!-- Turn & Action Controls -->
+        <div class="board-footer">
+          <div class="turn-pill" id="turn-pill">
+            <span class="turn-dot white" id="turn-dot"></span>
+            <span id="turn-text">White to move</span>
+          </div>
+
+          <div class="board-controls">
+            <button id="btn-new-game" class="btn btn-secondary" type="button">New Game</button>
+            <button id="btn-undo" class="btn btn-secondary" type="button">Undo</button>
+            <button id="btn-opp-plans" class="btn btn-accent" type="button" title="See what the opponent wants to do next">Opponent's Plans</button>
+            <button id="btn-suggest-move" class="btn btn-primary" type="button" title="See a strong move with explanation, or play it for you">Suggest Move</button>
+            <button id="btn-threat-vision" class="btn btn-secondary" type="button" aria-pressed="false" title="Highlight your undefended or endangered pieces">Threat Vision</button>
+            <button id="btn-flip" class="btn btn-secondary" type="button">Flip</button>
+          </div>
+        </div>
+
+        <!-- Threat Vision Status -->
+        <div id="threat-status" class="threat-status hidden"></div>
+
+        <!-- Move History Strip -->
+        <div class="history-strip" id="history-strip">
+          <span class="history-empty">No moves yet. Make a move to start!</span>
+        </div>
+      </section>
+
+      <!-- Right Column: Interactive Coach Panel -->
+      <aside class="coach-section" aria-live="polite">
+        <div class="coach-header">
+          <h2>Interactive Coach</h2>
+          <span id="coach-badge" class="coach-badge badge-neutral">Ready</span>
+        </div>
+
+        <div id="coach-body" class="coach-body">
+          <!-- Populated dynamically by js/app.js -->
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Pawn Promotion Modal -->
+  <div id="promo-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-label="Choose promotion piece">
+    <div class="modal-card">
+      <h3>Promote Pawn To</h3>
+      <div id="promo-choices" class="promo-choices"></div>
+    </div>
+  </div>
+
+  <!-- Chess Glossary Modal -->
+  <div id="glossary-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-label="Chess Glossary">
+    <div class="modal-card glossary-modal-card">
+      <div class="glossary-modal-header">
+        <h3 id="glossary-modal-title">Chess Glossary</h3>
+        <button id="btn-close-glossary" class="btn-xs" type="button">Close</button>
+      </div>
+      <div id="glossary-modal-body" class="glossary-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Board Editor Piece Picker Modal -->
+  <div id="editor-picker-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-label="Place piece on square">
+    <div class="modal-card editor-picker-card">
+      <h3 id="editor-picker-title">Place Piece on e4</h3>
+      <div class="picker-section">
+        <span class="picker-label">White Pieces</span>
+        <div id="editor-picker-white" class="picker-grid"></div>
+      </div>
+      <div class="picker-section">
+        <span class="picker-label">Black Pieces</span>
+        <div id="editor-picker-black" class="picker-grid"></div>
+      </div>
+      <div class="coach-actions-row" style="width:100%;">
+        <button id="btn-picker-erase" class="btn btn-danger" type="button">Remove Piece</button>
+        <button id="btn-picker-cancel" class="btn btn-secondary" type="button">Cancel</button>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
