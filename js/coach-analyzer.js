@@ -575,12 +575,118 @@
     return `No single blunder happened, but ${tips.join(' and ')}. Try making more active moves!`;
   }
 
+  function explainOpponentMove(beforeGame, botMove, afterGame, san, userColor) {
+    const oppColor = oppositeColor(userColor);
+    const narration = describeMovePlainEnglish(beforeGame, botMove, san);
+    const reasons = [];
+    const arrows = [];
+
+    const toSq = { r: botMove.toR, c: botMove.toC };
+    const toAlg = squareToAlgebraic(botMove.toR, botMove.toC);
+    const oppHomeRank = oppColor === 'w' ? 7 : 0;
+
+    // 1. Check
+    if (afterGame.isInCheck(userColor)) {
+      const userKing = afterGame.findKing(userColor);
+      reasons.push('Puts your King in check, forcing you to respond immediately.');
+      if (userKing) {
+        arrows.push({ from: toSq, to: userKing, color: 'red' });
+      }
+    }
+
+    // 2. Capture
+    if (botMove.captured) {
+      reasons.push(`Captures your ${pieceLabel(botMove.captured)} on ${toAlg}.`);
+    }
+
+    // 3. Escaped danger
+    const beforeAttackers = beforeGame.getAttackers(botMove.fromR, botMove.fromC, userColor);
+    const afterAttackers = afterGame.getAttackers(botMove.toR, botMove.toC, userColor);
+    if (beforeAttackers.length > 0 && afterAttackers.length === 0) {
+      reasons.push(`Moves their ${pieceLabel(botMove.piece)} out of danger.`);
+    }
+
+    // 4. New direct attacks created by the moved piece
+    const directTargets = [];
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const p = afterGame.board[r][c];
+        if (!p || p.color !== userColor || p.type === 'k') continue;
+        const hits = afterGame.getAttackers(r, c, oppColor);
+        if (hits.some(a => a.r === toSq.r && a.c === toSq.c)) {
+          directTargets.push({ r, c, type: p.type, value: PIECE_VALUES[p.type], sq: squareToAlgebraic(r, c) });
+        }
+      }
+    }
+    directTargets.sort((a, b) => b.value - a.value);
+    if (directTargets.length >= 2) {
+      reasons.push(`Attacks both your ${pieceLabel(directTargets[0].type)} (${directTargets[0].sq}) and ${pieceLabel(directTargets[1].type)} (${directTargets[1].sq}).`);
+      arrows.push({ from: toSq, to: { r: directTargets[0].r, c: directTargets[0].c }, color: 'red' });
+      arrows.push({ from: toSq, to: { r: directTargets[1].r, c: directTargets[1].c }, color: 'red' });
+    } else if (directTargets.length === 1) {
+      const t = directTargets[0];
+      reasons.push(`Now attacks your ${pieceLabel(t.type)} on ${t.sq}.`);
+      arrows.push({ from: toSq, to: { r: t.r, c: t.c }, color: 'red' });
+    }
+
+    // 5. Discovered attack by another sliding piece
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const p = afterGame.board[r][c];
+        if (!p || p.color !== userColor || p.type === 'p' || p.type === 'k') continue;
+        const afterHits = afterGame.getAttackers(r, c, oppColor).filter(a => a.r !== toSq.r || a.c !== toSq.c);
+        const beforeHits = beforeGame.getAttackers(r, c, oppColor);
+        const newlyUncovered = afterHits.find(a =>
+          (a.piece.type === 'b' || a.piece.type === 'r' || a.piece.type === 'q') &&
+          !beforeHits.some(b => b.r === a.r && b.c === a.c)
+        );
+        if (newlyUncovered) {
+          reasons.push(`Opens a discovered attack from their ${pieceLabel(newlyUncovered.piece.type)} onto your ${pieceLabel(p.type)} (${squareToAlgebraic(r, c)}).`);
+          arrows.push({ from: { r: newlyUncovered.r, c: newlyUncovered.c }, to: { r, c }, color: 'amber' });
+          break;
+        }
+      }
+    }
+
+    // 6. Added defense to a threatened friendly piece
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        if (r === toSq.r && c === toSq.c) continue;
+        const p = afterGame.board[r][c];
+        if (!p || p.color !== oppColor || p.type === 'k') continue;
+        const threatened = afterGame.getAttackers(r, c, userColor).length > 0;
+        if (!threatened) continue;
+        const newDef = afterGame.getDefenders(r, c, oppColor).some(d => d.r === toSq.r && d.c === toSq.c);
+        if (newDef) {
+          reasons.push(`Adds protection to their ${pieceLabel(p.type)} on ${squareToAlgebraic(r, c)}.`);
+          break;
+        }
+      }
+    }
+
+    // 7. Castling / Development / Center control
+    if (botMove.castling) {
+      reasons.push('Castles to tuck their King into safety and activate a Rook.');
+    } else if ((botMove.piece === 'n' || botMove.piece === 'b') && botMove.fromR === oppHomeRank) {
+      reasons.push(`Develops their ${pieceLabel(botMove.piece)} into the game.`);
+    } else if (botMove.toR >= 3 && botMove.toR <= 4 && botMove.toC >= 3 && botMove.toC <= 4) {
+      reasons.push(`Fights to control the center on ${toAlg}.`);
+    }
+
+    if (reasons.length === 0) {
+      reasons.push('Improves piece positioning and prepares their next plan.');
+    }
+
+    return { san, narration, reasons, arrows };
+  }
+
   global.CoachAnalyzer = {
     analyzeUserMove,
     analyzeOpponentPlans,
     findThreatenedPieces,
     suggestBestMove,
     diagnosePassiveDrift,
+    explainOpponentMove,
     cpToWinProb,
     formatEvalFromWhite
   };

@@ -14,6 +14,7 @@
     findThreatenedPieces,
     suggestBestMove,
     diagnosePassiveDrift,
+    explainOpponentMove,
     cpToWinProb,
     formatEvalFromWhite
   } = global.CoachAnalyzer;
@@ -739,6 +740,7 @@
       return;
     }
 
+    const beforeBotGame = state.game.clone();
     const legal = state.game.generateLegalMoves();
     const san = state.game.moveToSAN(botMove, legal);
     state.game.makeMove(botMove);
@@ -760,6 +762,9 @@
     state.mode = 'IDLE';
     boardUI.setLocked(false);
     renderAll();
+
+    const botInfo = explainOpponentMove(beforeBotGame, botMove, state.game, san, state.userColor);
+    appendBotMoveCard(botInfo);
   }
 
   function handleUndo() {
@@ -978,6 +983,42 @@
         <p class="coach-subtext">Tip: Click <strong>Opponent's Plans</strong> to preview threats, or toggle <strong>Threat Vision</strong> to spot undefended pieces.</p>
       </div>
     `;
+  }
+
+  function appendBotMoveCard(botInfo) {
+    const existing = document.getElementById('bot-move-card');
+    if (existing) existing.remove();
+
+    const card = document.createElement('div');
+    card.id = 'bot-move-card';
+    card.className = 'coach-card alert-info';
+
+    const reasonsHtml = botInfo.reasons.map(r => `<li>${linkifyText(r)}</li>`).join('');
+    const arrowBtnHtml = botInfo.arrows.length > 0
+      ? `<div class="coach-actions-row"><button id="btn-show-bot-arrow" class="btn btn-accent" type="button">Show Threat Arrow</button></div>`
+      : '';
+
+    card.innerHTML = `
+      <h3>Why Opponent Played ${botInfo.san}</h3>
+      <p>${botInfo.narration}</p>
+      <ul style="padding-left:18px;font-size:0.84rem;color:#cbd5e1;display:flex;flex-direction:column;gap:3px;">
+        ${reasonsHtml}
+      </ul>
+      ${arrowBtnHtml}
+    `;
+
+    els.coachBody.prepend(card);
+
+    const arrowBtn = document.getElementById('btn-show-bot-arrow');
+    if (arrowBtn) {
+      let showing = false;
+      arrowBtn.addEventListener('click', () => {
+        showing = !showing;
+        boardUI.setArrows(showing ? botInfo.arrows : []);
+        boardUI.render(state.game);
+        arrowBtn.textContent = showing ? 'Hide Threat Arrow' : 'Show Threat Arrow';
+      });
+    }
   }
 
   function openAskWhyCoaching() {

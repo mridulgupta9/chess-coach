@@ -20,6 +20,7 @@ Repository: https://github.com/mridulgupta9/chess-coach
 - [x] **Interactive Board Editor (`Setup Board`)** — Start from `Original Fill` or `Empty Board`, drag pieces freely or click any square to place/remove, validate legality, and start coaching from any custom position.
 - [x] **Stockfish Web Worker Engine (v3)** — Runs Stockfish 10 off the main UI thread (zero freezes) with depth 11+ analysis and FEN caching.
 - [x] **Win-Probability Coaching & "Why?" Button (v3)** — Live `Win %` bar and pill, calibrated Win-% blunder detection, and an on-demand *"Why did my win chance drop?"* button for smaller dips.
+- [x] **Why Opponent Played That Move** — Instant before/after board diff explaining what the opponent's last move just attacked, defended, or uncovered, with a toggleable threat arrow.
 - [x] **Live HTTPS Hosting** — Deployed on GitHub Pages.
 
 ---
