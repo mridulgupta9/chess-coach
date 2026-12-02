@@ -37,7 +37,7 @@ Repository: https://github.com/mridulgupta9/chess-coach
 ## P1 — Coaching & Engine Upgrades
 
 - [x] **Stockfish Worker Integration** — Shipped in v3 (`js/stockfish-worker.js` + `js/vendor/stockfish.js`).
-- [ ] **Optional AI Coach Mode** — Allow plugging in an LLM API key (e.g. Gemini) to turn Stockfish lines into rich, conversational coaching prose.
+- [x] **Optional AI Coach Mode** — Shipped BYOK Gemini API (`gemini-2.5-flash`) integration in `js/ai-coach.js`, grounded in Stockfish + board facts with instant rule-based fallback.
 - [ ] **FEN / PGN Import & Export** — Paste a FEN/PGN directly into `Setup Board` or copy a game to review elsewhere.
 - [ ] **Guided Opening Trainer** — Interactive first-5-moves trainer for popular beginner openings (Italian Game, London System, Sicilian Defense).
 

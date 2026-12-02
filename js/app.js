@@ -145,6 +145,7 @@
     botSelect: document.getElementById('bot-select'),
     scenarioSelect: document.getElementById('scenario-select'),
     btnSetupBoard: document.getElementById('btn-setup-board'),
+    btnAISettings: document.getElementById('btn-ai-settings'),
     btnGlossary: document.getElementById('btn-glossary'),
     btnNewGame: document.getElementById('btn-new-game'),
     btnUndo: document.getElementById('btn-undo'),
@@ -163,10 +164,20 @@
     editorPickerWhite: document.getElementById('editor-picker-white'),
     editorPickerBlack: document.getElementById('editor-picker-black'),
     btnPickerErase: document.getElementById('btn-picker-erase'),
-    btnPickerCancel: document.getElementById('btn-picker-cancel')
+    btnPickerCancel: document.getElementById('btn-picker-cancel'),
+    aiModal: document.getElementById('ai-modal'),
+    btnCloseAI: document.getElementById('btn-close-ai'),
+    aiEnableToggle: document.getElementById('ai-enable-toggle'),
+    aiKeyInput: document.getElementById('ai-key-input'),
+    aiModelSelect: document.getElementById('ai-model-select'),
+    aiTestStatus: document.getElementById('ai-test-status'),
+    btnAITest: document.getElementById('btn-ai-test'),
+    btnAISave: document.getElementById('btn-ai-save'),
+    btnAIClear: document.getElementById('btn-ai-clear')
   };
 
   let boardUI = null;
+  let aiRequestToken = 0;
 
   function init() {
     boardUI = new ChessBoardUI(els.board, handleUserMoveAttempt);
@@ -234,6 +245,16 @@
 
     // Glossary modal & inline term clicks
     els.btnSetupBoard.addEventListener('click', enterSetupMode);
+    els.btnAISettings.addEventListener('click', openAIModal);
+    els.btnCloseAI.addEventListener('click', closeAIModal);
+    els.aiModal.addEventListener('click', (e) => {
+      if (e.target === els.aiModal) closeAIModal();
+    });
+    els.btnAITest.addEventListener('click', handleTestAIKey);
+    els.btnAISave.addEventListener('click', handleSaveAISettings);
+    els.btnAIClear.addEventListener('click', handleClearAIKey);
+    refreshAIButtonState();
+
     els.btnGlossary.addEventListener('click', () => openGlossaryModal(null));
 
     els.btnPickerErase.addEventListener('click', () => {
@@ -822,18 +843,43 @@
     boardUI.setHighlightSquares([]);
     boardUI.render(state.game);
 
+    const aiSlotHtml = global.AICoach && global.AICoach.isEnabled()
+      ? `<div id="ai-suggest-slot" class="ai-insight-box"><span class="ai-insight-pill">AI Coach</span><span>Thinking...</span></div>`
+      : '';
+
     setBadge('Coach Suggestion', 'badge-good');
     els.coachBody.innerHTML = `
       <div class="coach-card alert-good">
         <h3>Coach Suggests: ${suggestion.san}</h3>
         <p>${suggestion.narration}</p>
         <p class="coach-subtext">${linkifyText(suggestion.whyGood)}</p>
+        ${aiSlotHtml}
         <div class="coach-actions-row">
           <button id="btn-play-suggested-now" class="btn btn-primary" type="button">Play It For Me</button>
           <button id="btn-clear-suggestion" class="btn btn-secondary" type="button">Dismiss</button>
         </div>
       </div>
     `;
+
+    if (global.AICoach && global.AICoach.isEnabled()) {
+      const token = ++aiRequestToken;
+      global.AICoach.explainSuggestion({
+        fen: state.game.toFEN(),
+        userColor: state.userColor,
+        bestSan: suggestion.san,
+        narration: suggestion.narration,
+        ruleWhyGood: suggestion.whyGood
+      }).then((text) => {
+        if (token !== aiRequestToken) return;
+        const slot = document.getElementById('ai-suggest-slot');
+        if (!slot) return;
+        if (text) {
+          slot.innerHTML = `<span class="ai-insight-pill">AI Coach</span><span>${linkifyText(text)}</span>`;
+        } else {
+          slot.remove();
+        }
+      });
+    }
 
     document.getElementById('btn-play-suggested-now').addEventListener('click', playSuggestedMove);
     document.getElementById('btn-clear-suggestion').addEventListener('click', () => {
@@ -994,6 +1040,9 @@
     card.className = 'coach-card alert-info';
 
     const reasonsHtml = botInfo.reasons.map(r => `<li>${linkifyText(r)}</li>`).join('');
+    const aiBotSlotHtml = global.AICoach && global.AICoach.isEnabled()
+      ? `<div id="ai-bot-slot" class="ai-insight-box"><span class="ai-insight-pill">AI Coach</span><span>Reading opponent's idea...</span></div>`
+      : '';
     const arrowBtnHtml = botInfo.arrows.length > 0
       ? `<div class="coach-actions-row"><button id="btn-show-bot-arrow" class="btn btn-accent" type="button">Show Threat Arrow</button></div>`
       : '';
@@ -1004,10 +1053,31 @@
       <ul style="padding-left:18px;font-size:0.84rem;color:#cbd5e1;display:flex;flex-direction:column;gap:3px;">
         ${reasonsHtml}
       </ul>
+      ${aiBotSlotHtml}
       ${arrowBtnHtml}
     `;
 
     els.coachBody.prepend(card);
+
+    if (global.AICoach && global.AICoach.isEnabled()) {
+      const fenAfter = state.game.toFEN();
+      const prevFen = state.moveStack.length >= 2 ? state.moveStack[state.moveStack.length - 2].fen : state.initialFen;
+      global.AICoach.explainBotMove({
+        fenBefore: prevFen,
+        fenAfter,
+        botSan: botInfo.san,
+        userColor: state.userColor,
+        ruleReasons: botInfo.reasons
+      }).then((text) => {
+        const slot = document.getElementById('ai-bot-slot');
+        if (!slot) return;
+        if (text) {
+          slot.innerHTML = `<span class="ai-insight-pill">AI Coach</span><span>${linkifyText(text)}</span>`;
+        } else {
+          slot.remove();
+        }
+      });
+    }
 
     const arrowBtn = document.getElementById('btn-show-bot-arrow');
     if (arrowBtn) {
@@ -1108,10 +1178,15 @@
       </div>
     ` : '';
 
+    const aiMistakeSlotHtml = global.AICoach && global.AICoach.isEnabled()
+      ? `<div id="ai-mistake-slot" class="ai-insight-box"><span class="ai-insight-pill">AI Coach</span><span>Thinking...</span></div>`
+      : '';
+
     els.coachBody.innerHTML = `
       <div class="coach-card ${isBlunder ? 'alert-blunder' : 'alert-mistake'}">
         <h3>Why ${san} is risky (${dropLabel})</h3>
         <p>${linkifyText(analysis.whyBad)}</p>
+        ${aiMistakeSlotHtml}
       </div>
 
       <div>
@@ -1148,6 +1223,30 @@
         }
         boardUI.render(state.game);
         renderCoachingPanel(san, analysis);
+      });
+    }
+
+    if (global.AICoach && global.AICoach.isEnabled() && state.mode !== 'PLAYBACK') {
+      const token = ++aiRequestToken;
+      global.AICoach.explainMistake({
+        fenBefore: state.preMistakeSnapshot ? state.preMistakeSnapshot.fen : '',
+        fenAfter: state.postMistakeFen || state.game.toFEN(),
+        userColor: state.userColor,
+        userSan: san,
+        winProbBefore: analysis.winProbBefore,
+        winProbAfter: analysis.winProbAfter,
+        betterSan: analysis.betterIdea ? analysis.betterIdea.san : null,
+        opponentLines: analysis.strategies,
+        ruleWhyBad: analysis.whyBad
+      }).then((text) => {
+        if (token !== aiRequestToken) return;
+        const slot = document.getElementById('ai-mistake-slot');
+        if (!slot) return;
+        if (text) {
+          slot.innerHTML = `<span class="ai-insight-pill">AI Coach</span><span>${linkifyText(text)}</span>`;
+        } else {
+          slot.remove();
+        }
       });
     }
   }
@@ -1493,6 +1592,68 @@
     boardUI.setLocked(false);
     renderAll();
     renderIdleCoach('Returned to your game.');
+  }
+
+  // ============================
+  // Optional AI Coach (BYOK) UI
+  // ============================
+
+  function refreshAIButtonState() {
+    if (!els.btnAISettings || !global.AICoach) return;
+    const on = global.AICoach.isEnabled();
+    els.btnAISettings.textContent = on ? 'AI Coach: ON' : 'AI Coach';
+    els.btnAISettings.classList.toggle('btn-ai-on', on);
+  }
+
+  function openAIModal() {
+    if (!global.AICoach) return;
+    const cfg = global.AICoach.getConfig();
+    els.aiEnableToggle.checked = cfg.enabled;
+    els.aiKeyInput.value = cfg.apiKey;
+    els.aiModelSelect.value = cfg.model;
+    els.aiTestStatus.classList.add('hidden');
+    els.aiModal.classList.remove('hidden');
+  }
+
+  function closeAIModal() {
+    els.aiModal.classList.add('hidden');
+  }
+
+  async function handleTestAIKey() {
+    if (!global.AICoach) return;
+    els.btnAITest.disabled = true;
+    els.aiTestStatus.className = 'ai-test-status';
+    els.aiTestStatus.textContent = 'Testing connection...';
+    els.aiTestStatus.classList.remove('hidden');
+
+    const res = await global.AICoach.testConnection(els.aiKeyInput.value, els.aiModelSelect.value);
+    els.btnAITest.disabled = false;
+    els.aiTestStatus.className = `ai-test-status ${res.ok ? 'ok' : 'err'}`;
+    els.aiTestStatus.textContent = res.message;
+  }
+
+  function handleSaveAISettings() {
+    if (!global.AICoach) return;
+    const key = els.aiKeyInput.value.trim();
+    const enabled = els.aiEnableToggle.checked && Boolean(key);
+    global.AICoach.saveConfig({
+      enabled,
+      apiKey: key,
+      model: els.aiModelSelect.value
+    });
+    refreshAIButtonState();
+    closeAIModal();
+  }
+
+  function handleClearAIKey() {
+    if (!global.AICoach) return;
+    global.AICoach.clearKey();
+    els.aiKeyInput.value = '';
+    els.aiEnableToggle.checked = false;
+    els.aiTestStatus.className = 'ai-test-status ok';
+    els.aiTestStatus.textContent = 'API key removed from this browser.';
+    els.aiTestStatus.classList.remove('hidden');
+    refreshAIButtonState();
   }
 
   document.addEventListener('DOMContentLoaded', init);

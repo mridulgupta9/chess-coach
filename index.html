@@ -10,6 +10,7 @@
   <script defer src="js/stockfish-worker.js"></script>
   <script defer src="js/coach-analyzer.js"></script>
   <script defer src="js/glossary.js"></script>
+  <script defer src="js/ai-coach.js"></script>
   <script defer src="js/board-ui.js"></script>
   <script defer src="js/app.js"></script>
 </head>
@@ -77,6 +78,7 @@
         </label>
 
         <button id="btn-setup-board" class="btn btn-accent" type="button" title="Build your own custom board position">Setup Board</button>
+        <button id="btn-ai-settings" class="btn btn-secondary" type="button" title="Configure optional Gemini AI Coach">AI Coach</button>
         <button id="btn-glossary" class="btn btn-secondary" type="button" title="Browse chess terms">Glossary</button>
       </div>
     </header>
@@ -198,6 +200,41 @@
       <div class="coach-actions-row" style="width:100%;">
         <button id="btn-picker-erase" class="btn btn-danger" type="button">Remove Piece</button>
         <button id="btn-picker-cancel" class="btn btn-secondary" type="button">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Optional AI Coach (BYOK) Settings Modal -->
+  <div id="ai-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-label="AI Coach Settings">
+    <div class="modal-card ai-modal-card">
+      <div class="glossary-modal-header">
+        <h3>AI Coach (Optional BYOK)</h3>
+        <button id="btn-close-ai" class="btn-xs" type="button">Close</button>
+      </div>
+      <p class="coach-subtext">
+        Stockfish calculates the exact moves; Gemini turns those facts into natural strategic coaching.
+      </p>
+      <label class="ai-toggle-row">
+        <input type="checkbox" id="ai-enable-toggle" />
+        <span>Enable AI Coach Explanations</span>
+      </label>
+      <label class="setting-field">
+        <span>Gemini API Key</span>
+        <input id="ai-key-input" class="ai-input" type="password" placeholder="Paste your Gemini API key (AIza...)" autocomplete="off" />
+      </label>
+      <label class="setting-field">
+        <span>Model</span>
+        <select id="ai-model-select" class="ai-input">
+          <option value="gemini-2.5-flash" selected>gemini-2.5-flash (Recommended)</option>
+          <option value="gemini-2.0-flash">gemini-2.0-flash</option>
+        </select>
+      </label>
+      <p class="ai-privacy-note">Stored only in your browser's localStorage. Requests go directly from your browser to Google's Gemini API.</p>
+      <div id="ai-test-status" class="ai-test-status hidden"></div>
+      <div class="coach-actions-row">
+        <button id="btn-ai-test" class="btn btn-accent" type="button">Test Key</button>
+        <button id="btn-ai-save" class="btn btn-primary" type="button">Save</button>
+        <button id="btn-ai-clear" class="btn btn-danger" type="button">Clear Key</button>
       </div>
     </div>
   </div>

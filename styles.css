@@ -929,6 +929,84 @@ html, body {
   color: #fecaca;
 }
 
+/* Optional AI Coach (BYOK) */
+.btn-ai-on {
+  background: rgba(139, 92, 246, 0.22);
+  color: #ddd6fe;
+  border: 1px solid rgba(167, 139, 250, 0.55);
+}
+
+.ai-modal-card {
+  width: min(460px, 92vw);
+  align-items: stretch;
+}
+
+.ai-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ai-input {
+  background: var(--bg-app);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  font-size: 0.84rem;
+  width: 100%;
+}
+
+.ai-privacy-note {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.ai-test-status {
+  font-size: 0.8rem;
+  border-radius: var(--radius-sm);
+  padding: 7px 10px;
+}
+
+.ai-test-status.ok {
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.4);
+  color: #a7f3d0;
+}
+
+.ai-test-status.err {
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: #fecaca;
+}
+
+.ai-insight-box {
+  background: rgba(139, 92, 246, 0.12);
+  border: 1px solid rgba(167, 139, 250, 0.4);
+  border-radius: var(--radius-sm);
+  padding: 9px 11px;
+  font-size: 0.84rem;
+  color: #ede9fe;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ai-insight-pill {
+  align-self: flex-start;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #ddd6fe;
+  background: rgba(139, 92, 246, 0.25);
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
 /* Responsive Mobile Layout */
 @media (max-width: 860px) {
   .main-grid {
